@@ -77,6 +77,32 @@ test("a catch-all forward that failed is stored in the catch-all mailbox", async
 	assert.deepEqual(rows.map((row) => ({ ...row })), [{ mailbox_id: "box", subject: "hi" }]);
 });
 
+test("a successful Routing forward also reaches WhatsApp before dropping the local copy", async (t) => {
+	const { env, queued } = await setup(t);
+	Object.assign(env, {
+		MAILFLARE_RUNTIME: "node",
+		EVOLUTION_GO_URL: "http://127.0.0.1:4000",
+		EVOLUTION_GO_API_KEY: "instance-token",
+		EVOLUTION_GO_NUMBER: "5511999999999",
+	});
+	const order = [];
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		order.push({ kind: "whatsapp", url: String(url), init });
+		return new Response(JSON.stringify({ message: "success" }), { status: 200 });
+	});
+	const result = await intakeIncomingMail(
+		env,
+		{ from: "a@ext.test", to: "x@one.test", raw, headers: {} },
+		{ forward: async () => { order.push({ kind: "email-forward" }); return true; } },
+	);
+	assert.equal(result.action, "forward");
+	assert.equal(queued.length, 0, "a forward without keepCopy must remain a no-copy route");
+	assert.equal(order.length, 2);
+	assert.equal(order[0].kind, "whatsapp");
+	assert.equal(order[0].url, "http://127.0.0.1:4000/send/text");
+	assert.equal(order[1].kind, "email-forward");
+});
+
 test("a forward that went through is not queued, so nothing is stored", async (t) => {
 	const { env, queued } = await setup(t);
 	const result = await intakeIncomingMail(env, { from: "a@ext.test", to: "x@one.test", raw, headers: {} }, { forward: async () => true });
