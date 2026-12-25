@@ -61,6 +61,13 @@ test("is disabled when the self-hosted Evolution Go credentials are absent", asy
 	assert.equal(await forwardInboundEmailToWhatsApp({}, { from: "sender@example.org", to: "inbox@example.net", raw: raw() }), false);
 });
 
+test("does not activate when only the Evolution Go URL is configured", async () => {
+	assert.equal(await forwardInboundEmailToWhatsApp({
+		MAILFLARE_RUNTIME: "node",
+		EVOLUTION_GO_URL: "http://host.docker.internal:4000",
+	}, { from: "sender@example.org", to: "inbox@example.net", raw: raw() }), false);
+});
+
 test("rejects partial credentials rather than silently skipping configured forwarding", async () => {
 	await assert.rejects(
 		forwardInboundEmailToWhatsApp({ MAILFLARE_RUNTIME: "node", EVOLUTION_GO_API_KEY: "instance-secret" }, {
