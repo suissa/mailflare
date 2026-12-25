@@ -87,6 +87,16 @@ interface CloudflareEnv {
 	MAILFLARE_RUNTIME?: "node" | "vercel";
 	/** Shared secret the Cloudflare email relay signs inbound webhooks with (self-hosted only). */
 	INBOUND_WEBHOOK_SECRET?: string;
+	/** Base URL of a self-hosted Evolution Go server (Node/Docker runtime only). */
+	EVOLUTION_GO_URL?: string;
+	/** Evolution Go instance API key (`apikey` header), not the global server key. */
+	EVOLUTION_GO_API_KEY?: string;
+	/** WhatsApp destination in international format (digits only recommended). */
+	EVOLUTION_GO_NUMBER?: string;
+	/** HTTP timeout in milliseconds for Evolution Go requests. */
+	EVOLUTION_GO_TIMEOUT_MS?: string;
+	/** Set to 0 or false to skip forwarding MIME attachments as WhatsApp documents. */
+	EVOLUTION_GO_FORWARD_ATTACHMENTS?: string;
 	BACKUP_RECOVERY_SECRET?: string;
 	/** "1" refuses relays that do not sign the header map with a timestamp (relay Worker v2). */
 	INBOUND_REQUIRE_SIGNED_HEADERS?: string;
