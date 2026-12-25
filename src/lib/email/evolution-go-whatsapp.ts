@@ -36,7 +36,7 @@ function getConfig(env: CloudflareEnv): EvolutionGoConfig | null {
 	const apiKey = env.EVOLUTION_GO_API_KEY?.trim() ?? "";
 	const rawNumber = env.EVOLUTION_GO_NUMBER?.trim() ?? "";
 	const rawUrl = env.EVOLUTION_GO_URL?.trim() ?? "";
-	if (!apiKey && !rawNumber && !rawUrl) return null;
+	if (!apiKey && !rawNumber) return null;
 	if (!apiKey || !rawNumber) {
 		throw new Error("Evolution Go forwarding requires EVOLUTION_GO_API_KEY and EVOLUTION_GO_NUMBER");
 	}
@@ -83,7 +83,7 @@ async function request(config: EvolutionGoConfig, url: string, init: RequestInit
 		throw new Error(`Evolution Go ${operation} failed with HTTP ${response.status}`);
 	}
 	const result = await response.json().catch(() => null) as { message?: unknown; error?: unknown } | null;
-	if (result?.error || (typeof result?.message === "string" && result.message.toLowerCase() !== "success")) {
+	if (result?.error || result?.message !== "success") {
 		throw new Error(`Evolution Go rejected the ${operation} request`);
 	}
 }
