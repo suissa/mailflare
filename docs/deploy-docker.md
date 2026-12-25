@@ -103,6 +103,41 @@ Optional: set `SMTP_TLS_KEY` and `SMTP_TLS_CERT` (paths in the container) to ena
 
 The relay posts signed messages to `/api/inbound` and applies the server's reject or forward decision.
 
+## WhatsApp forwarding (optional, Evolution Go)
+
+Mailflare can send every accepted inbound message to one WhatsApp number through a self-hosted [Evolution Go](https://github.com/evolution-foundation/evolution-go) instance. This is an extra notification channel: existing mailbox storage, account email forwarding and Routing rules keep their current behaviour.
+
+The integration runs in the Node/Docker runtime. It sends a readable text summary to Evolution Go's `POST /send/text` endpoint and, by default, sends non-inline MIME attachments as WhatsApp documents using `POST /send/media`. HTML is converted to readable text; remote images are not fetched. The message body is limited to a short preview, and attachments are limited to the existing 25 MiB inbound cap.
+
+### Configure Evolution Go
+
+1. Start Evolution Go on the server and expose its HTTP API on host port `4000`. Keep that API private to the server/Docker network; do not expose its instance token publicly.
+2. Create and connect a WhatsApp instance in Evolution Go (QR/session setup is managed by Evolution Go).
+3. Copy the **instance API key** for that connected instance. Do not use the global server key.
+4. Edit `.env.docker` and set:
+
+   ```bash
+   EVOLUTION_GO_URL=http://host.docker.internal:4000
+   EVOLUTION_GO_API_KEY=your-evolution-instance-token
+   EVOLUTION_GO_NUMBER=5511999999999
+   EVOLUTION_GO_TIMEOUT_MS=10000
+   EVOLUTION_GO_FORWARD_ATTACHMENTS=1
+   ```
+
+   `EVOLUTION_GO_NUMBER` is the WhatsApp destination in international format, including country code and area code (digits only). The Compose files add `host.docker.internal` as the Docker host gateway so Mailflare can reach an Evolution Go container published on the server's port 4000.
+
+5. Recreate Mailflare so Compose reloads the environment:
+
+   ```bash
+   docker compose up -d
+   ```
+
+   When building from source, use `docker compose up -d --build`.
+
+The feature is disabled when `EVOLUTION_GO_API_KEY` and `EVOLUTION_GO_NUMBER` are not set. For a Mailflare process running directly on the host (not inside Docker), the default URL is `http://127.0.0.1:4000`. Set `EVOLUTION_GO_URL` explicitly when your Evolution Go instance is at a different address.
+
+If sending a WhatsApp message fails, inbound processing returns a temporary failure so the SMTP/provider can retry; the message is not permanently rejected. Attachments are sent individually as documents. To send only the email summary and never upload files to WhatsApp, set `EVOLUTION_GO_FORWARD_ATTACHMENTS=0`.
+
 ## Sending mail
 
 | Method | Set up |
@@ -203,6 +238,11 @@ Migrations run at startup. If one fails, the container exits; see the logs. To r
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | unset | Amazon SES; overrides saved credentials |
 | `INBOUND_WEBHOOK_SECRET` | unset | Enables `/api/inbound` for the relay |
 | `INBOUND_REQUIRE_SIGNED_HEADERS` | unset | `1` refuses old relays that do not sign headers with a timestamp (their requests can be replayed). Redeploy the relay first. |
+| `EVOLUTION_GO_URL` | `http://127.0.0.1:4000` | Evolution Go API URL; Docker Compose provides `host.docker.internal` for the server host |
+| `EVOLUTION_GO_API_KEY` | unset | Evolution Go instance API key, sent in the `apikey` header (not the global server key) |
+| `EVOLUTION_GO_NUMBER` | unset | WhatsApp destination number in international format |
+| `EVOLUTION_GO_TIMEOUT_MS` | `10000` | Timeout per Evolution Go API request |
+| `EVOLUTION_GO_FORWARD_ATTACHMENTS` | enabled | Send non-inline email attachments as WhatsApp documents; set `0` to disable |
 
 ### Sign-in
 
