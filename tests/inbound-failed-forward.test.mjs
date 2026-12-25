@@ -103,6 +103,32 @@ test("a successful Routing forward also reaches WhatsApp before dropping the loc
 	assert.equal(order[1].kind, "email-forward");
 });
 
+test("a direct mailbox delivery to the account inbox also reaches WhatsApp", async (t) => {
+	const { env, queued } = await setup(t);
+	Object.assign(env, {
+		MAILFLARE_RUNTIME: "node",
+		EVOLUTION_GO_URL: "http://127.0.0.1:4000",
+		EVOLUTION_GO_API_KEY: "instance-token",
+		EVOLUTION_GO_NUMBER: "5511999999999",
+	});
+	const calls = [];
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		calls.push({ url: String(url), init });
+		return new Response(JSON.stringify({ message: "success" }), { status: 200 });
+	});
+	const result = await intakeIncomingMail(
+		env,
+		{ from: "a@ext.test", to: "me@one.test", raw, headers: {} },
+		{ forward: async () => false },
+	);
+	assert.equal(result.action, "store");
+	assert.equal(queued.length, 1);
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].url, "http://127.0.0.1:4000/send/text");
+	const payload = JSON.parse(String(calls[0].init.body));
+	assert.equal(payload.number, "5511999999999");
+});
+
 test("a forward that went through is not queued, so nothing is stored", async (t) => {
 	const { env, queued } = await setup(t);
 	const result = await intakeIncomingMail(env, { from: "a@ext.test", to: "x@one.test", raw, headers: {} }, { forward: async () => true });
