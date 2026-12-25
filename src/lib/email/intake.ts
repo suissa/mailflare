@@ -1,6 +1,7 @@
 import { EMAIL_APP_OFF_REASON, isEmailAppOn } from "@/lib/apps/mail-app";
 import { forwardedMarker, getAccountForwardingDestination, isForwardedMarkerValid, MAILFLARE_FORWARDED_HEADER } from "@/lib/email/account-forwarding";
 import { resolveIncomingMail } from "@/lib/email/incoming";
+import { forwardInboundEmailToWhatsApp } from "@/lib/email/evolution-go-whatsapp";
 import { inboundStorageKey } from "@/lib/email/inbound-id";
 import type { InboundQueueMessage } from "@/lib/email/inbound";
 import type { IntakeActions, IntakeInput, IntakeResult } from "@/lib/email/intake-types";
@@ -29,6 +30,12 @@ export async function intakeIncomingMail(env: CloudflareEnv, input: IntakeInput,
 		const reason = decision.rejectReason ?? "Message rejected by routing rule";
 		await actions.reject?.(reason);
 		return { action: "reject", reason };
+	}
+
+	// WhatsApp is an additional delivery channel, independent of whether a Routing rule keeps a local copy.
+	// Never forward rejects, DMARC reports or messages already marked as forwarded (loop guard).
+	if (decision && decision.action !== "report" && !alreadyForwarded) {
+		await forwardInboundEmailToWhatsApp(env, input);
 	}
 
 	let forwardedTo: string | null = null;
