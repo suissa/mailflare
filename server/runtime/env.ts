@@ -77,6 +77,11 @@ export function createNodeRuntime(): NodeRuntime {
 		// Whether a reverse proxy sits in front: its x-forwarded-proto is then trusted (server/index.ts).
 		TRUST_PROXY: optional("TRUST_PROXY"),
 		INBOUND_WEBHOOK_SECRET: optional("INBOUND_WEBHOOK_SECRET"),
+		EVOLUTION_GO_URL: optional("EVOLUTION_GO_URL"),
+		EVOLUTION_GO_API_KEY: optional("EVOLUTION_GO_API_KEY"),
+		EVOLUTION_GO_NUMBER: optional("EVOLUTION_GO_NUMBER"),
+		EVOLUTION_GO_TIMEOUT_MS: optional("EVOLUTION_GO_TIMEOUT_MS"),
+		EVOLUTION_GO_FORWARD_ATTACHMENTS: optional("EVOLUTION_GO_FORWARD_ATTACHMENTS"),
 		BACKUP_RECOVERY_SECRET: optional("BACKUP_RECOVERY_SECRET"),
 		// Resend provider settings (src/lib/email/outbound-provider.ts, resend-api.ts): the key fallback and a
 		// Resend-compatible API, read from env on Workers and passed through here for the Node runtime.
