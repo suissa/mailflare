@@ -499,7 +499,7 @@ export default function MailboxSettingsPage() {
           <Button
             type="button"
             variant="destructive"
-            disabled={!mailbox.data || mailbox.data.isProtected || removeMailbox.isPending}
+            disabled={!mailbox.data || mailbox.data.isProtected || mailbox.data.isPrimary || removeMailbox.isPending}
             onClick={async () => {
               if (!await confirmDestructive(t("mailbox.deleteConfirm", { address }))) return;
               removeMailbox.mutate();

@@ -1,0 +1,188 @@
+diff -ruN a/packages/plugin-app-email/src/routes/mailboxes/[id]/route.ts b/packages/plugin-app-email/src/routes/mailboxes/[id]/route.ts
+--- a/packages/plugin-app-email/src/routes/mailboxes/[id]/route.ts	2026-12-26 02:43:16.289795155 -0300
++++ b/packages/plugin-app-email/src/routes/mailboxes/[id]/route.ts	2026-12-26 02:43:16.852563119 -0300
+@@ -1,7 +1,7 @@
+ import { eq } from "drizzle-orm";
+ import { NextResponse } from "next/server";
+ import { getDb } from "@mailflare/plugin-sdk/host/db";
+-import { mailboxes, users } from "@mailflare/plugin-sdk/host/db/schema";
++import { domains, mailboxes, users } from "@mailflare/plugin-sdk/host/db/schema";
+ import { requireUser } from "@mailflare/plugin-sdk/host/lib/auth/cookies";
+ import { getEnv } from "@mailflare/plugin-sdk/host/lib/cloudflare";
+ import { getMailboxSettingsAccess } from "../../../system/lib/mailboxes/settings-access";
+@@ -134,7 +134,14 @@
+ 	const [mailbox] = await db.select().from(mailboxes).where(eq(mailboxes.id, id)).limit(1);
+ 	if (!mailbox) return NextResponse.json({ error: "Mailbox not found" }, { status: 404 });
+ 
+-	let allowed = mailbox.userId === user.id && user.canManageMailboxes;
++	// Any account can remove its own mailboxes (more than one is allowed on every plan);
++	// a mailbox at the account's sign-in address stays, as it is the account's own inbox.
++	const [mailboxDomain] = await db.select({ hostname: domains.hostname }).from(domains).where(eq(domains.id, mailbox.domainId)).limit(1);
++	const isOwnSignInMailbox = mailbox.userId === user.id && `${mailbox.localPart}@${mailboxDomain?.hostname ?? ""}`.toLowerCase() === user.email.toLowerCase();
++	let allowed = mailbox.userId === user.id && !isOwnSignInMailbox;
++	if (mailbox.userId === user.id && isOwnSignInMailbox) {
++		return NextResponse.json({ error: "The mailbox at your sign-in address cannot be deleted" }, { status: 409 });
++	}
+ 	if (!allowed && user.role === "admin") {
+ 		const [owner] = await db.select({ createdByUserId: users.createdByUserId, role: users.role, isPrimaryAdmin: users.isPrimaryAdmin }).from(users).where(eq(users.id, mailbox.userId)).limit(1);
+ 		allowed = mailbox.userId === user.id || (!!owner && owner.createdByUserId === user.id && canManageUserAccount(user, owner));
+diff -ruN a/packages/plugin-app-email/src/routes/mailboxes/route.ts b/packages/plugin-app-email/src/routes/mailboxes/route.ts
+--- a/packages/plugin-app-email/src/routes/mailboxes/route.ts	2026-12-26 02:43:16.289842044 -0300
++++ b/packages/plugin-app-email/src/routes/mailboxes/route.ts	2026-12-26 02:43:16.863947632 -0300
+@@ -80,9 +80,19 @@
+ 		.from(domains)
+ 		.where(eq(domains.id, parsed.data.domainId))
+ 		.limit(1);
++	// Any account can add addresses (more than one mailbox) on a domain where it already receives mail,
++	// including the owner of the domain: creating a mailbox no longer depends on the "Manage mailboxes" flag.
++	const [existingOwnMailbox] = domain
++		? await db
++			.select({ id: mailboxes.id })
++			.from(mailboxes)
++			.where(and(eq(mailboxes.domainId, domain.id), eq(mailboxes.userId, ownerUserId), eq(mailboxes.disabled, false)))
++			.limit(1)
++		: [];
+ 	const canUseDomain = domain && (
+ 		domain.userId === user.id ||
+-		(user.canManageMailboxes && !!user.createdByUserId && domain.userId === user.createdByUserId)
++		(user.canManageMailboxes && !!user.createdByUserId && domain.userId === user.createdByUserId) ||
++		(ownerUserId === user.id && !!existingOwnMailbox)
+ 	);
+ 	if (!canUseDomain) {
+ 		return NextResponse.json({ error: "Domain not found" }, { status: 404 });
+diff -ruN a/packages/plugin-app-email/tests/multi-mailbox.test.mjs b/packages/plugin-app-email/tests/multi-mailbox.test.mjs
+--- a/packages/plugin-app-email/tests/multi-mailbox.test.mjs	1969-12-31 21:00:00.000000000 -0300
++++ b/packages/plugin-app-email/tests/multi-mailbox.test.mjs	2026-12-26 02:43:16.661880418 -0300
+@@ -0,0 +1,132 @@
++import assert from "node:assert/strict";
++import { mkdtempSync, rmSync } from "node:fs";
++import { dirname, join } from "node:path";
++import test, { after } from "node:test";
++import { fileURLToPath, pathToFileURL } from "node:url";
++import { build } from "esbuild";
++
++// Creating and managing more than one mailbox works on the free (community) plan:
++// an account adds addresses on a domain where it already has a mailbox and removes
++// its own extra mailboxes, without the "Manage mailboxes" permission or a license.
++
++const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
++const directory = mkdtempSync(join(root, "node_modules", "multi-mailbox-test-"));
++after(() => rmSync(directory, { recursive: true, force: true }));
++await build({
++	stdin: {
++		contents: `
++			export { SqliteDatabase } from "./server/runtime/sqlite-database.ts";
++			export { applyMigrations } from "./server/runtime/migrate.ts";
++			export { getDb } from "./src/db/index.ts";
++			export { createSession } from "./src/lib/auth/session.ts";
++			export * as mailboxList from "./packages/plugin-app-email/src/routes/mailboxes/route.ts";
++			export * as mailboxDetail from "./packages/plugin-app-email/src/routes/mailboxes/[id]/route.ts";
++		`,
++		resolveDir: root,
++		sourcefile: "multi-mailbox-test-entry.ts",
++	},
++	outfile: join(directory, "entry.mjs"),
++	bundle: true,
++	platform: "node",
++	format: "esm",
++	target: "node24",
++	tsconfig: join(root, "tsconfig.json"),
++	packages: "external",
++	alias: { "next/headers": "next/headers.js", "next/server": "next/server.js", "cloudflare:workers": "./server/runtime/cloudflare-workers.ts" },
++	logLevel: "silent",
++});
++const { SqliteDatabase, applyMigrations, createSession, mailboxList, mailboxDetail } = await import(pathToFileURL(join(directory, "entry.mjs")).href);
++const context = id => ({ params: Promise.resolve({ id }) });
++
++async function fixture(t, plan = "community") {
++	const database = new SqliteDatabase(":memory:");
++	t.after(() => database.db.close());
++	await applyMigrations(database, join(root, "drizzle/migrations"));
++	const sql = database.db;
++	sql.exec(`
++		INSERT INTO users (id, email, password_hash, name, role, is_primary_admin, can_manage_mailboxes, created_by_user_id, created_at) VALUES
++			('owner', 'owner@acme.test', 'hash', 'Owner', 'admin', 1, 0, NULL, 1),
++			('alice', 'alice@acme.test', 'hash', 'Alice', 'user', 0, 0, 'owner', 1),
++			('bob', 'bob@acme.test', 'hash', 'Bob', 'user', 0, 0, 'owner', 1);
++		INSERT INTO domains (id, user_id, hostname, zone_id, status, receiving_provider, created_at) VALUES
++			('acme', 'owner', 'acme.test', 'zone-acme', 'active', 'none', 1);
++		INSERT INTO mailboxes (id, user_id, domain_id, local_part, display_name, type, use_all_domains, disabled, created_at) VALUES
++			('m-owner', 'owner', 'acme', 'owner', 'Owner', 'personal', 0, 0, 1),
++			('m-alice', 'alice', 'acme', 'alice', 'Alice', 'personal', 0, 0, 1),
++			('m-bob', 'bob', 'acme', 'bob', 'Bob', 'personal', 0, 0, 1);
++		INSERT INTO license_settings (id, instance_id, plan, state, features, updated_at)
++			VALUES ('default', 'multi-mailbox-test', '${plan}', '${plan === "community" ? "inactive" : "active"}', '[]', 1);
++	`);
++	const env = { DB: database, MAILFLARE_RUNTIME: "node", CF_TOKEN: "test-only" };
++	globalThis.__mailflareNodeEnv = env;
++	t.after(() => { delete globalThis.__mailflareNodeEnv; });
++	const rules = [];
++	t.mock.method(globalThis, "fetch", async (url, init = {}) => {
++		const parsed = new URL(url);
++		assert.equal(parsed.origin, "https://api.cloudflare.com", "tests must not contact real services");
++		const method = init.method ?? "GET";
++		if (method === "GET") return Response.json({ success: true, result: rules });
++		if (method === "DELETE") return Response.json({ success: true, result: {} });
++		const body = init.body ? JSON.parse(init.body) : {};
++		const rule = { ...body, id: `rule-${rules.length}` };
++		rules.push(rule);
++		return Response.json({ success: true, result: rule });
++	});
++	assert.equal(sql.prepare("SELECT count(*) AS n FROM users WHERE id='alice' AND can_manage_mailboxes=0").get().n, 1);
++	const sessions = new Map();
++	for (const id of ["owner", "alice"]) sessions.set(id, await createSession(env, id));
++	const request = (actor, path, method = "GET", body) => new Request(`https://mail.test${path}`, {
++		method, headers: { Authorization: `Bearer ${sessions.get(actor)}`, Origin: "https://mail.test", "Content-Type": "application/json" },
++		...(body === undefined ? {} : { body: JSON.stringify(body) }),
++	});
++	return { env, sql, request };
++}
++
++test("a community account creates a second mailbox on a domain where it already has one", async t => {
++	const f = await fixture(t);
++	const response = await mailboxList.POST(f.request("alice", "/api/mailboxes", "POST", { domainId: "acme", localPart: "compras", displayName: "Compras" }));
++	assert.equal(response.status, 200, await response.clone().text());
++	const created = await response.json();
++	assert.equal(created.address, "compras@acme.test");
++	const rows = f.sql.prepare("SELECT id, user_id, local_part, type FROM mailboxes WHERE user_id='alice' ORDER BY local_part").all().map(row => ({ ...row }));
++	assert.deepEqual(rows.map(row => row.local_part), ["alice", "compras"]);
++	assert.ok(rows.every(row => row.type === "personal"));
++});
++
++test("a second mailbox cannot be created on a domain where the account has no mailbox", async t => {
++	const f = await fixture(t);
++	f.sql.exec("INSERT INTO domains (id, user_id, hostname, zone_id, status, receiving_provider, created_at) VALUES ('other', 'owner', 'other.test', 'zone-other', 'active', 'none', 1);");
++	const response = await mailboxList.POST(f.request("alice", "/api/mailboxes", "POST", { domainId: "other", localPart: "compras" }));
++	assert.equal(response.status, 404);
++	assert.equal(f.sql.prepare("SELECT count(*) AS n FROM mailboxes WHERE local_part='compras'").get().n, 0);
++});
++
++test("an account cannot create a mailbox for someone else on the community plan", async t => {
++	const f = await fixture(t);
++	const response = await mailboxList.POST(f.request("alice", "/api/mailboxes", "POST", { domainId: "acme", localPart: "ajuda", ownerUserId: "bob" }));
++	assert.equal(response.status, 403);
++	assert.equal(f.sql.prepare("SELECT count(*) AS n FROM mailboxes WHERE local_part='ajuda'").get().n, 0);
++});
++
++test("an account removes its own extra mailbox without the Manage mailboxes permission", async t => {
++	const f = await fixture(t);
++	const created = await (await mailboxList.POST(f.request("alice", "/api/mailboxes", "POST", { domainId: "acme", localPart: "compras" }))).json();
++	const response = await mailboxDetail.DELETE(f.request("alice", `/api/mailboxes/${created.id}`, "DELETE"), context(created.id));
++	assert.equal(response.status, 200, await response.clone().text());
++	assert.equal(f.sql.prepare("SELECT count(*) AS n FROM mailboxes WHERE local_part='compras'").get().n, 0);
++	assert.equal(f.sql.prepare("SELECT count(*) AS n FROM mailboxes WHERE local_part='alice'").get().n, 1);
++});
++
++test("the mailbox at the sign-in address cannot be deleted by its owner", async t => {
++	const f = await fixture(t);
++	const response = await mailboxDetail.DELETE(f.request("alice", "/api/mailboxes/m-alice", "DELETE"), context("m-alice"));
++	assert.equal(response.status, 409);
++	assert.equal(f.sql.prepare("SELECT count(*) AS n FROM mailboxes WHERE id='m-alice'").get().n, 1);
++});
++
++test("an account cannot delete another account's mailbox", async t => {
++	const f = await fixture(t);
++	const response = await mailboxDetail.DELETE(f.request("alice", "/api/mailboxes/m-owner", "DELETE"), context("m-owner"));
++	assert.equal(response.status, 403);
++	assert.equal(f.sql.prepare("SELECT count(*) AS n FROM mailboxes WHERE id='m-owner'").get().n, 1);
++});

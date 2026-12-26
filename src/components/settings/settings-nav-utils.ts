@@ -56,7 +56,6 @@ export const settingsNavSections: SettingsNavSection[] = [
 				href: "/settings/mailboxes",
 				searchPrefixes: ["mailboxes.", "mailbox.", "aliases."],
 				labelKey: "admin.nav.mailboxes",
-				requiresMailboxAccess: true,
 			},
 		],
 	},

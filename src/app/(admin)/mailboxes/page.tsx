@@ -92,8 +92,22 @@ export default function MailboxesPage() {
 		},
 	});
 
+	// Domains an account may create a mailbox on: the domains it administers (GET /api/domains)
+	// plus the domains where it already has a mailbox (an account can always add more addresses
+	// on its own domains, on every plan, even without the account-management permission).
+	const creatableDomains = (() => {
+		const byId = new Map<string, Domain>();
+		for (const domain of domains.data?.domains ?? []) byId.set(domain.id, { id: domain.id, hostname: domain.hostname });
+		for (const mailbox of mailboxes.data?.mailboxes ?? []) {
+			if (mailbox.userId === account.data?.user?.id && mailbox.domainId && mailbox.hostname && !byId.has(mailbox.domainId)) {
+				byId.set(mailbox.domainId, { id: mailbox.domainId, hostname: mailbox.hostname });
+			}
+		}
+		return [...byId.values()];
+	})();
+
 	// The domain list puts the primary domain first, so it is the preselected one.
-	const selectedDomainId = domainId || (domains.data?.domains?.[0]?.id ?? "");
+	const selectedDomainId = domainId || (creatableDomains[0]?.id ?? "");
 
 	const create = useMutation({
 		mutationFn: async () => {
@@ -228,7 +242,7 @@ export default function MailboxesPage() {
 								onChange={(event) => setDomainId(event.target.value)}
 							>
 								<option value="">{t("accounts.selectDomain")}</option>
-								{(domains.data?.domains ?? []).map((domain) => (
+								{creatableDomains.map((domain) => (
 									<option key={domain.id} value={domain.id}>
 										{domain.hostname}
 									</option>
